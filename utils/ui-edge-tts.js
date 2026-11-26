@@ -1,6 +1,6 @@
 // @ts-nocheck
 // ═══════════════════════════════════════════════════════════
-//  Edge TTS 设置面板 UI 控制
+//  Edge TTS 设置面板 UI 控制（OpenAI 兼容接口）
 // ═══════════════════════════════════════════════════════════
 
 import { extension_settings } from '../../../../extensions.js';
@@ -8,22 +8,12 @@ import { saveSettingsDebounced } from '../../../../../script.js';
 import { extensionName } from './config.js';
 import {
     EDGE_VOICES,
-    EDGE_STYLE_MAP,
-    pingEdgeServers,
+    EDGE_DEFAULTS,
+    resolveEdgeSpeechUrl,
+    rateToOpenAiSpeed,
+    testEdgeConnection,
     requestEdgeTTS,
-    loadEdgePingFromSettings,
-    getAvailableServers,
-    getLastPingResult,
 } from './edge-tts.js';
-
-const DEFAULTS = {
-    voice: 'zh-CN-XiaoxiaoNeural',
-    style: 'general',
-    rate: 0,
-    pitch: 0,
-    volume: 50,
-    narrationVoice: 'zh-CN-XiaoxiaoNeural',
-};
 
 const CHAR_MATCH_KEY = 'edge_character_matching_profiles';
 const CURRENT_CHAR_MATCH_KEY = 'current_edge_character_matching_profile';
@@ -31,9 +21,12 @@ const DEFAULT_CHAR_MATCH_RULES = '在这里使用自然语言描述 Edge 音色�
 
 function getSettings() {
     if (!extension_settings[extensionName].edge_tts) {
-        extension_settings[extensionName].edge_tts = { ...DEFAULTS };
+        extension_settings[extensionName].edge_tts = { ...EDGE_DEFAULTS };
     }
-    return extension_settings[extensionName].edge_tts;
+    const cfg = extension_settings[extensionName].edge_tts;
+    // 清理旧版公开代理池残留字段
+    if ('pingCache' in cfg) delete cfg.pingCache;
+    return cfg;
 }
 
 // ── 填充 select ──────────────────────────────────────────
@@ -42,7 +35,6 @@ function populateVoiceSelect(selector = '#edge_tts_voice') {
     const $sel = $(selector);
     $sel.empty();
 
-    // 按 lang 分组（<optgroup>）
     const groups = {};
     for (const v of EDGE_VOICES) {
         if (!groups[v.lang]) groups[v.lang] = [];
@@ -58,48 +50,22 @@ function populateVoiceSelect(selector = '#edge_tts_voice') {
     }
 }
 
-function populateStyleSelect(voiceId) {
-    const $sel = $('#edge_tts_style');
-    $sel.empty();
-    const voice = EDGE_VOICES.find(v => v.id === voiceId);
-    const styles = voice ? voice.styles : ['general'];
-    for (const s of styles) {
-        const label = EDGE_STYLE_MAP[s] || s;
-        $sel.append(`<option value="${s}">${label} (${s})</option>`);
+function updateEndpointPreview() {
+    const raw = String($('#edge_tts_base_url').val() || '').trim();
+    const resolved = resolveEdgeSpeechUrl(raw);
+    const $preview = $('#edge_tts_endpoint_preview');
+    if (!$preview.length) return;
+    if (resolved) {
+        $preview.text(`实际请求接口：POST ${resolved}`);
+    } else {
+        $preview.text('填写服务根地址或 /v1 地址，会自动补全为 /v1/audio/speech');
     }
 }
 
-// ── ping 状态 / 服务器列表渲染 ────────────────────────────
-
-function renderServerList() {
-    const result = getLastPingResult();
-    const $list = $('#edge_tts_server_list');
-    const $status = $('#edge_tts_ping_status');
-    $list.empty();
-
-    if (!result) {
-        $status.text('未检测');
-        return;
-    }
-
-    const ageMin = Math.round((Date.now() - result.timestamp) / 60000);
-    const available = getAvailableServers();
-    $status.text(`已检测 ${available.length} 个可用 / ${available.length + (result.failed?.length || 0)} 个总数（${ageMin} 分钟前）`);
-
-    for (const s of available) {
-        const color = s.latency < 500 ? '#4caf50' : s.latency < 1500 ? '#ff9800' : '#f44336';
-        $list.append(`<li style="padding:4px 8px; display:flex; justify-content:space-between; border-bottom:1px solid rgba(128,128,128,.2);">
-            <span><i class="fa-solid fa-circle" style="color:${color}; font-size:.7em; margin-right:6px;"></i>${s.name}</span>
-            <span style="opacity:.7;">${s.latency} ms</span>
-        </li>`);
-    }
-    if (result.failed && result.failed.length > 0) {
-        for (const name of result.failed) {
-            $list.append(`<li style="padding:4px 8px; display:flex; justify-content:space-between; border-bottom:1px solid rgba(128,128,128,.2); opacity:.5;">
-                <span><i class="fa-solid fa-xmark" style="color:#f44336; margin-right:6px;"></i>${name}</span>
-                <span>失败</span>
-            </li>`);
-        }
+function updateSpeedHint(rate) {
+    const $hint = $('#edge_tts_speed_hint');
+    if ($hint.length) {
+        $hint.text(`OpenAI speed: ${rateToOpenAiSpeed(rate).toFixed(2)}x`);
     }
 }
 
@@ -107,25 +73,36 @@ function renderServerList() {
 
 function loadSettingsToUI() {
     const s = getSettings();
-    $('#edge_tts_voice').val(s.voice ?? DEFAULTS.voice);
-    populateStyleSelect(s.voice ?? DEFAULTS.voice);
-    $('#edge_tts_style').val(s.style ?? DEFAULTS.style);
-    $('#edge_tts_rate').val(s.rate ?? 0);
-    $('#edge_tts_rate_value').val(s.rate ?? 0);
-    $('#edge_tts_pitch').val(s.pitch ?? 0);
-    $('#edge_tts_pitch_value').val(s.pitch ?? 0);
-    $('#edge_tts_volume').val(s.volume ?? 50);
-    $('#edge_tts_volume_value').val(s.volume ?? 50);
-    $('#edge_tts_narration_voice').val(s.narrationVoice ?? s.voice ?? DEFAULTS.narrationVoice);
+    $('#edge_tts_base_url').val(s.baseUrl ?? EDGE_DEFAULTS.baseUrl);
+    $('#edge_tts_api_key').val(s.apiKey ?? EDGE_DEFAULTS.apiKey);
+    $('#edge_tts_model').val(s.model ?? EDGE_DEFAULTS.model);
+    $('#edge_tts_format').val(s.responseFormat ?? EDGE_DEFAULTS.responseFormat);
+    $('#edge_tts_voice').val(s.voice ?? EDGE_DEFAULTS.voice);
+    $('#edge_tts_narration_voice').val(s.narrationVoice ?? s.voice ?? EDGE_DEFAULTS.narrationVoice);
+
+    const rate = Number.isFinite(s.rate) ? s.rate : 0;
+    const pitch = Number.isFinite(s.pitch) ? s.pitch : 0;
+    const volumeDelta = Number.isFinite(s.volumeDelta) ? s.volumeDelta : 0;
+
+    $('#edge_tts_rate').val(rate);
+    $('#edge_tts_rate_value').val(rate);
+    $('#edge_tts_pitch').val(pitch);
+    $('#edge_tts_pitch_value').val(pitch);
+    $('#edge_tts_volume_delta').val(volumeDelta);
+    $('#edge_tts_volume_delta_value').val(volumeDelta);
+
+    updateEndpointPreview();
+    updateSpeedHint(rate);
 }
 
-function bindRangePair(rangeId, inputId, settingKey) {
+function bindRangePair(rangeId, inputId, settingKey, onAfterChange) {
     const $range = $(`#${rangeId}`);
     const $input = $(`#${inputId}`);
     const onChange = () => {
         const v = Number($range.val());
         $input.val(v);
         getSettings()[settingKey] = v;
+        if (typeof onAfterChange === 'function') onAfterChange(v);
         saveSettingsDebounced();
     };
     $range.on('input', onChange);
@@ -136,35 +113,49 @@ function bindRangePair(rangeId, inputId, settingKey) {
 }
 
 function bindEvents() {
+    $('#edge_tts_base_url').on('input change', function () {
+        getSettings().baseUrl = String($(this).val() || '').trim();
+        updateEndpointPreview();
+        saveSettingsDebounced();
+    });
+
+    $('#edge_tts_api_key').on('input change', function () {
+        getSettings().apiKey = String($(this).val() || '').trim();
+        saveSettingsDebounced();
+    });
+
+    $('#edge_tts_api_key_toggle').on('click', function () {
+        const $inp = $('#edge_tts_api_key');
+        const isPassword = $inp.attr('type') === 'password';
+        $inp.attr('type', isPassword ? 'text' : 'password');
+        $(this).find('i').toggleClass('fa-eye fa-eye-slash');
+    });
+
+    $('#edge_tts_model').on('input change', function () {
+        getSettings().model = String($(this).val() || '').trim() || EDGE_DEFAULTS.model;
+        saveSettingsDebounced();
+    });
+
+    $('#edge_tts_format').on('change', function () {
+        getSettings().responseFormat = $(this).val() || EDGE_DEFAULTS.responseFormat;
+        saveSettingsDebounced();
+    });
+
     $('#edge_tts_voice').on('change', function () {
-        const voiceId = $(this).val();
-        getSettings().voice = voiceId;
-        // 重新渲染风格列表，并尽量保持当前风格
-        const cur = getSettings().style;
-        populateStyleSelect(voiceId);
-        const voice = EDGE_VOICES.find(v => v.id === voiceId);
-        const validStyles = voice ? voice.styles : ['general'];
-        const next = validStyles.includes(cur) ? cur : 'general';
-        $('#edge_tts_style').val(next);
-        getSettings().style = next;
+        getSettings().voice = $(this).val();
         saveSettingsDebounced();
     });
-
-    $('#edge_tts_style').on('change', function () {
-        getSettings().style = $(this).val();
-        saveSettingsDebounced();
-    });
-
-    bindRangePair('edge_tts_rate', 'edge_tts_rate_value', 'rate');
-    bindRangePair('edge_tts_pitch', 'edge_tts_pitch_value', 'pitch');
-    bindRangePair('edge_tts_volume', 'edge_tts_volume_value', 'volume');
 
     $('#edge_tts_narration_voice').on('change', function () {
         getSettings().narrationVoice = $(this).val();
         saveSettingsDebounced();
     });
 
-    $('#edge_tts_ping_button').on('click', onPingClick);
+    bindRangePair('edge_tts_rate', 'edge_tts_rate_value', 'rate', updateSpeedHint);
+    bindRangePair('edge_tts_pitch', 'edge_tts_pitch_value', 'pitch');
+    bindRangePair('edge_tts_volume_delta', 'edge_tts_volume_delta_value', 'volumeDelta');
+
+    $('#edge_tts_ping_button').on('click', onTestConnectionClick);
     $('#edge_tts_test_button').on('click', onTestClick);
 }
 
@@ -293,38 +284,42 @@ function bindCharMatchEvents() {
     });
 }
 
-// ── ping ──────────────────────────────────────────────────
+// ── 检测连接 ──────────────────────────────────────────────
 
-async function onPingClick() {
+async function onTestConnectionClick() {
     const $btn = $('#edge_tts_ping_button');
+    const $status = $('#edge_tts_ping_status');
     const original = $btn.html();
     $btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin"></i> 检测中...');
-    $('#edge_tts_ping_status').text('检测中...');
+    $status.text('检测中...');
     try {
-        await pingEdgeServers(true);
-        renderServerList();
-        const n = getAvailableServers().length;
-        if (n > 0) {
-            toastr.success(`检测完成：${n} 个服务器可用`);
-        } else {
-            toastr.warning('所有代理服务器都不可用');
-        }
+        const s = getSettings();
+        const res = await testEdgeConnection({
+            baseUrl: s.baseUrl,
+            apiKey: s.apiKey,
+            model: s.model,
+            responseFormat: s.responseFormat,
+            voice: s.voice,
+        });
+        $status.text(`连接成功（${res.latency} ms，${res.bytes} bytes）`);
+        toastr?.success?.(`Edge TTS 连接成功（${res.latency} ms）`);
     } catch (e) {
-        console.error('[ST-IS Edge TTS] ping failed:', e);
-        toastr.error(`检测失败：${e.message}`);
+        console.error('[ST-IS Edge TTS] connection test failed:', e);
+        $status.text(`连接失败：${e.message}`);
+        toastr?.error?.(`检测失败：${e.message}`);
     } finally {
         $btn.prop('disabled', false).html(original);
     }
 }
 
-// ── 测试 ──────────────────────────────────────────────────
+// ── 测试合成 ──────────────────────────────────────────────
 
 let lastTestBlobUrl = null;
 
 async function onTestClick() {
     const text = String($('#edge_tts_test_text').val() || '').trim();
     if (!text) {
-        toastr.warning('请输入测试文本');
+        toastr?.warning?.('请输入测试文本');
         return;
     }
     const $btn = $('#edge_tts_test_button');
@@ -334,7 +329,6 @@ async function onTestClick() {
     $audio.hide();
 
     try {
-        // 释放上一次的 blob
         if (lastTestBlobUrl) {
             try { URL.revokeObjectURL(lastTestBlobUrl); } catch (_) {}
             lastTestBlobUrl = null;
@@ -342,24 +336,22 @@ async function onTestClick() {
 
         const s = getSettings();
         const { blobUrl, server } = await requestEdgeTTS(text, {
+            baseUrl: s.baseUrl,
+            apiKey: s.apiKey,
+            model: s.model,
+            responseFormat: s.responseFormat,
             voice: s.voice,
-            style: s.style,
             rate: s.rate,
             pitch: s.pitch,
-            volume: s.volume,
-            onServerSwitch: (sv) => {
-                $('#edge_tts_ping_status').text(`正在使用：${sv.name}`);
-            },
+            volumeDelta: s.volumeDelta,
         });
         lastTestBlobUrl = blobUrl;
         $audio.attr('src', blobUrl).show();
         try { $audio[0].play(); } catch (_) {}
-        toastr.success(`合成成功（${server.name}）`);
-        // 重新渲染（可能有服务器在请求中被摘除）
-        renderServerList();
+        toastr?.success?.(`合成成功（${server.name}）`);
     } catch (e) {
         console.error('[ST-IS Edge TTS] test failed:', e);
-        toastr.error(`合成失败：${e.message}`);
+        toastr?.error?.(`合成失败：${e.message}`);
     } finally {
         $btn.prop('disabled', false).html(original);
     }
@@ -368,13 +360,9 @@ async function onTestClick() {
 // ── 入口 ──────────────────────────────────────────────────
 
 export function initEdgeTtsSettings() {
-    // 确保 settings 存在
     if (!extension_settings[extensionName].edge_tts) {
-        extension_settings[extensionName].edge_tts = { ...DEFAULTS };
+        extension_settings[extensionName].edge_tts = { ...EDGE_DEFAULTS };
     }
-
-    // 从持久化恢复 ping 缓存
-    loadEdgePingFromSettings();
 
     populateVoiceSelect('#edge_tts_voice');
     populateVoiceSelect('#edge_tts_narration_voice');
@@ -382,7 +370,6 @@ export function initEdgeTtsSettings() {
     bindEvents();
     bindCharMatchEvents();
     loadCharMatchProfiles();
-    renderServerList();
 
-    console.log('[ST-IS Edge TTS] settings panel initialized');
+    console.log('[ST-IS Edge TTS] settings panel initialized (OpenAI-compatible mode)');
 }

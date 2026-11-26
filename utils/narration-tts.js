@@ -8,7 +8,7 @@
 
 import { extension_settings } from '../../../../extensions.js';
 import { extensionName } from './config.js';
-import { requestEdgeTTS, validateEdgeStyle, getAvailableServers } from './edge-tts.js';
+import { requestEdgeTTS } from './edge-tts.js';
 import { requestNimoTTS, parseApiKeys as parseNimoApiKeys } from './nimo-tts.js';
 import { resolveVoicePayload as resolveNimoVoicePayload, getRoot as getNimoRoot, getNarrationVoiceId as getNimoNarrationVoiceId, getCurrentVoiceId as getNimoCurrentVoiceId } from './nimo-voices.js';
 import { MinimaxClient, MinimaxError, hexToBlob, parseApiKeys as parseMinimaxApiKeys } from './minimax-tts.js';
@@ -34,8 +34,7 @@ const SEG_MIN_CHARS = 12;        // 段聚合的目标下限（低于此才合�
 const SEG_TARGET_CHARS = 60;     // 段聚合的目标上限（软）
 const SEG_HARD_MAX = 120;        // 段长硬上限
 const SEG_DROP_BELOW = 4;        // 段内可朗读字符数小于此则丢弃
-const CONCURRENCY_MIN = 6;       // 并发下限（即使代理少也至少这么多）
-const CONCURRENCY_MAX = 16;      // 并发上限（Edge）
+const EDGE_CONCURRENCY = 8;      // Edge 旁白并发（OpenAI 兼容云服务）
 const NIMO_CONCURRENCY = 50;     // Nimo 旁白并发（直连 MiMo API，无代理瓶颈）
 const MINIMAX_CONCURRENCY = 20;  // MiniMax 旁白并发（客户端内部按 key 池/RPM 自动节流）
 
@@ -44,7 +43,7 @@ const narrationCache = new Map();
 
 async function makeCacheKey(text, opts) {
     // opts.engine 可选，区分 edge / nimo；nimo 用 voiceKey 代替 voice/style/rate...
-    const payload = `${text}\u0001${opts.engine || 'edge'}\u0001${opts.voice || opts.voiceKey || ''}\u0001${opts.style || ''}\u0001${opts.rate ?? ''}\u0001${opts.pitch ?? ''}\u0001${opts.volume ?? ''}\u0001${opts.format || ''}\u0001${opts.stylePrefix || ''}`;
+    const payload = `${text}\u0001${opts.engine || 'edge'}\u0001${opts.voice || opts.voiceKey || ''}\u0001${opts.rate ?? ''}\u0001${opts.pitch ?? ''}\u0001${opts.volumeDelta ?? opts.volume ?? ''}\u0001${opts.responseFormat || opts.format || ''}\u0001${opts.model || ''}\u0001${opts.stylePrefix || ''}`;
     try {
         const buf = new TextEncoder().encode(payload);
         const digest = await crypto.subtle.digest('SHA-1', buf);
@@ -705,15 +704,16 @@ export function readNarrationVoiceOpts() {
 
     const cfg = root.edge_tts || {};
     const voice = cfg.narrationVoice || cfg.voice || 'zh-CN-XiaoxiaoNeural';
-    const styleRaw = cfg.style || 'general';
-    const style = validateEdgeStyle(styleRaw, voice) || 'general';
     return {
         engine: 'edge',
+        baseUrl: cfg.baseUrl || '',
+        apiKey: cfg.apiKey || '',
+        model: cfg.model || 'tts-1',
+        responseFormat: cfg.responseFormat || 'mp3',
         voice,
-        style,
         rate: Number.isFinite(cfg.rate) ? cfg.rate : 0,
         pitch: Number.isFinite(cfg.pitch) ? cfg.pitch : 0,
-        volume: Number.isFinite(cfg.volume) ? cfg.volume : 50,
+        volumeDelta: Number.isFinite(cfg.volumeDelta) ? cfg.volumeDelta : 0,
         speakerLabel: `Edge:${voice}`,
     };
 }
@@ -1010,7 +1010,7 @@ async function buildFromCleanedText(cleanedMesText, fullMesText, voiceItems, voi
         ? NIMO_CONCURRENCY
         : voiceOpts.engine === 'minimax'
             ? MINIMAX_CONCURRENCY
-            : Math.max(CONCURRENCY_MIN, Math.min(CONCURRENCY_MAX, (getAvailableServers?.() || []).length || CONCURRENCY_MIN));
+            : EDGE_CONCURRENCY;
 
     let settled;
     if (opts && opts.fakeTTS) {
@@ -1347,12 +1347,12 @@ export async function buildNarrationItems(fullMesText, voiceItems, removedRanges
     const voiceOpts = readNarrationVoiceOpts();
     await _expandNimoOpts(voiceOpts);
 
-    // 并发数：Edge 按可用代理服务器数量动态调整；Nimo 直连 API，用 NIMO_CONCURRENCY；MiniMax 用 MINIMAX_CONCURRENCY
+    // 并发数：Edge 用 EDGE_CONCURRENCY；Nimo 直连 API，用 NIMO_CONCURRENCY；MiniMax 用 MINIMAX_CONCURRENCY
     const concurrency = voiceOpts.engine === 'nimo'
         ? NIMO_CONCURRENCY
         : voiceOpts.engine === 'minimax'
             ? MINIMAX_CONCURRENCY
-            : Math.max(CONCURRENCY_MIN, Math.min(CONCURRENCY_MAX, (getAvailableServers?.() || []).length || CONCURRENCY_MIN));
+            : EDGE_CONCURRENCY;
     log(`🚀 并发=${concurrency}（engine=${voiceOpts.engine}）`);
 
     let settled;

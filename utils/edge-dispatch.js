@@ -7,7 +7,7 @@
 
 import { extension_settings } from '../../../../extensions.js';
 import { extensionName } from './config.js';
-import { requestEdgeTTS, validateEdgeStyle } from './edge-tts.js';
+import { requestEdgeTTS } from './edge-tts.js';
 import {
     addOrUpdateTtsItem,
     getTtsItem,
@@ -63,15 +63,15 @@ export async function initiateEdgeRequest(requestData) {
 
     try {
         const cfg = extension_settings[extensionName]?.edge_tts || {};
-        // 角色 TTS 用人物分支（与"测试音色"独立）：
-        // 风格按当前 cfg.style 校验，无效则退回 general
-        const style = validateEdgeStyle(cfg.style || 'general', voiceId) || 'general';
         const opts = {
+            baseUrl: cfg.baseUrl,
+            apiKey: cfg.apiKey,
+            model: cfg.model || 'tts-1',
+            responseFormat: cfg.responseFormat || 'mp3',
             voice: voiceId,
-            style,
             rate: Number.isFinite(cfg.rate) ? cfg.rate : 0,
             pitch: Number.isFinite(cfg.pitch) ? cfg.pitch : 0,
-            volume: Number.isFinite(cfg.volume) ? cfg.volume : 50,
+            volumeDelta: Number.isFinite(cfg.volumeDelta) ? cfg.volumeDelta : 0,
         };
 
         const edgeResult = await requestEdgeTTS(text, opts);

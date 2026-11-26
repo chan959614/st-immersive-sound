@@ -1,7 +1,61 @@
 <div class="st-is-tab-content" id="st-is-tab-edge-tts">
+    <!-- ─── OpenAI 兼容接口连接设置 ──────────────────────────── -->
     <div class="st-is-settings-section">
-        <h3>Edge TTS 设置（微软语音）</h3>
-        <p style="opacity:.75; margin-top:-6px;">通过公开代理免费调用 Microsoft Edge 在线 TTS，无需密钥。</p>
+        <h3>Edge TTS 设置（OpenAI 兼容接口）</h3>
+        <p style="opacity:.75; margin-top:-6px;">
+            通过自建的 Edge TTS 云服务（OpenAI <code>/v1/audio/speech</code> 兼容接口）合成微软语音。
+        </p>
+
+        <div class="st-is-field-col">
+            <label for="edge_tts_base_url">API Base URL</label>
+            <input type="text" id="edge_tts_base_url" class="st-is-text-input"
+                placeholder="https://your-edge-tts-worker.workers.dev/v1"
+                style="font-family:monospace;" />
+            <div id="edge_tts_endpoint_preview" style="opacity:.65; font-size:12px; margin-top:4px; word-break:break-all;">
+                填写服务根地址或 /v1 地址，会自动补全为 /v1/audio/speech
+            </div>
+        </div>
+
+        <div class="st-is-field-col" style="margin-top:10px;">
+            <label for="edge_tts_api_key">API Key（可选）</label>
+            <div style="display:flex; gap:8px; align-items:center;">
+                <input type="password" id="edge_tts_api_key" class="st-is-text-input"
+                    placeholder="如服务端启用了 API Key 鉴权请填写，否则留空"
+                    style="flex:1; font-family:monospace;" />
+                <button class="st-is-icon-btn" id="edge_tts_api_key_toggle" type="button" title="显示/隐藏">
+                    <i class="fa-solid fa-eye"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="st-is-field" style="margin-top:10px;">
+            <label for="edge_tts_model">模型 (Model)</label>
+            <input type="text" id="edge_tts_model" class="st-is-text-input" value="tts-1" placeholder="tts-1" style="font-family:monospace;" />
+        </div>
+
+        <div class="st-is-field">
+            <label for="edge_tts_format">输出格式</label>
+            <select id="edge_tts_format" class="st-is-select">
+                <option value="mp3">mp3（默认）</option>
+                <option value="opus">opus</option>
+                <option value="aac">aac</option>
+                <option value="flac">flac</option>
+                <option value="wav">wav</option>
+                <option value="pcm">pcm</option>
+            </select>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px;">
+            <button class="st-is-btn" id="edge_tts_ping_button" type="button">
+                <i class="fa-solid fa-signal"></i> 检测连接
+            </button>
+            <span id="edge_tts_ping_status" style="opacity:.75;">未检测</span>
+        </div>
+    </div>
+
+    <!-- ─── 音色与语音参数 ───────────────────────────────────── -->
+    <div class="st-is-settings-section">
+        <h4>音色与合成参数</h4>
 
         <div class="st-is-field">
             <label for="edge_tts_narration_voice">旁白音色</label>
@@ -11,24 +65,16 @@
             该音色用于「旁白 TTS」开关开启时朗读非对话文本。
         </p>
 
-        <h4 style="margin-top:16px;">测试音色（仅用于下方"测试合成"）</h4>
-        <p style="opacity:.6; margin-top:-6px; font-size:12px;">
-            以下「音色 / 说话风格 / 语速 / 音调 / 音量」仅作为测试合成时使用，
-            不影响旁白和人物 TTS 的实际朗读。
-        </p>
-
         <div class="st-is-field">
-            <label for="edge_tts_voice">音色</label>
+            <label for="edge_tts_voice">测试 / 默认音色</label>
             <select id="edge_tts_voice" class="st-is-select"></select>
         </div>
 
         <div class="st-is-field">
-            <label for="edge_tts_style">说话风格</label>
-            <select id="edge_tts_style" class="st-is-select"></select>
-        </div>
-
-        <div class="st-is-field">
-            <label for="edge_tts_rate">语速 (-50 ~ 50)</label>
+            <label for="edge_tts_rate">
+                语速 (-50 ~ 50)
+                <span id="edge_tts_speed_hint" style="opacity:.65; font-size:12px; margin-left:6px;">OpenAI speed: 1.00x</span>
+            </label>
             <div class="st-is-range-container">
                 <input class="st-is-range-slider" type="range" id="edge_tts_rate" min="-50" max="50" step="5" value="0">
                 <input class="st-is-range-input" type="number" id="edge_tts_rate_value" data-for="edge_tts_rate" min="-50" max="50" step="5" value="0">
@@ -44,25 +90,15 @@
         </div>
 
         <div class="st-is-field">
-            <label for="edge_tts_volume">音量 (0 ~ 100)</label>
+            <label for="edge_tts_volume_delta">音量增益 (-50 ~ 50)</label>
             <div class="st-is-range-container">
-                <input class="st-is-range-slider" type="range" id="edge_tts_volume" min="0" max="100" step="5" value="50">
-                <input class="st-is-range-input" type="number" id="edge_tts_volume_value" data-for="edge_tts_volume" min="0" max="100" step="5" value="50">
+                <input class="st-is-range-slider" type="range" id="edge_tts_volume_delta" min="-50" max="50" step="5" value="0">
+                <input class="st-is-range-input" type="number" id="edge_tts_volume_delta_value" data-for="edge_tts_volume_delta" min="-50" max="50" step="5" value="0">
             </div>
         </div>
     </div>
 
-    <div class="st-is-settings-section">
-        <h4>代理服务器</h4>
-        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-            <button class="st-is-btn" id="edge_tts_ping_button">
-                <i class="fa-solid fa-signal"></i> 检测服务器
-            </button>
-            <span id="edge_tts_ping_status" style="opacity:.75;">未检测</span>
-        </div>
-        <ul id="edge_tts_server_list" style="list-style:none; padding:0; margin:0;"></ul>
-    </div>
-
+    <!-- ─── 测试工具 ─────────────────────────────────────────── -->
     <div class="st-is-settings-section">
         <h4>测试工具</h4>
         <div class="st-is-field-col">
@@ -70,7 +106,7 @@
             <textarea id="edge_tts_test_text" class="st-is-textarea" rows="3" placeholder="输入要合成的文本...">你好，这是一段 Edge TTS 测试。</textarea>
         </div>
         <div style="text-align:center; margin: 16px 0;">
-            <button class="st-is-btn" id="edge_tts_test_button">
+            <button class="st-is-btn" id="edge_tts_test_button" type="button">
                 <i class="fa-solid fa-microphone-lines"></i> 测试合成
             </button>
         </div>

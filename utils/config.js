@@ -750,13 +750,15 @@ export const defaultSettings = {
     },
     "current_tts_profile": "默认",
     "edge_tts": {
+        "baseUrl": "",
+        "apiKey": "",
+        "model": "tts-1",
+        "responseFormat": "mp3",
         "voice": "zh-CN-XiaoxiaoNeural",
-        "style": "general",
         "rate": 0,
         "pitch": 0,
-        "volume": 50,
-        "narrationVoice": "zh-CN-XiaoxiaoNeural",
-        "pingCache": null
+        "volumeDelta": 0,
+        "narrationVoice": "zh-CN-XiaoxiaoNeural"
     },
     "edge_character_matching_profiles": {
         "默认": "在这里使用自然语言描述 Edge 音色名称（如 晓晓 / zh-CN-XiaoxiaoNeural）和角色的匹配关系"

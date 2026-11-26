@@ -4,6 +4,10 @@
   "description": "**作者:** 从前跟你一样\r **版本:** 1.0.0",
   "main": "index.js",
   "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node -e \"const fs=require('fs'),esbuild=require('esbuild');for(const f of ['index.js','utils/edge-tts.js','utils/ui-edge-tts.js','utils/edge-dispatch.js','utils/narration-tts.js','utils/config.js','server.mjs']){esbuild.transformSync(fs.readFileSync(f,'utf8'),{loader:'js',format:'esm'});}console.log('Build check OK');\"",
+    "lint": "node -e \"const fs=require('fs'),esbuild=require('esbuild');for(const f of ['index.js','utils/edge-tts.js','utils/ui-edge-tts.js','utils/edge-dispatch.js','utils/narration-tts.js','utils/config.js','server.mjs']){esbuild.transformSync(fs.readFileSync(f,'utf8'),{loader:'js',format:'esm'});}console.log('Lint OK');\"",
     "test": "node tests/text-alignment.test.mjs && node tests/run-alignment-tests.mjs",
     "test:unit": "node tests/text-alignment.test.mjs",
     "test:fixtures": "node tests/run-alignment-tests.mjs",
